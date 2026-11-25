@@ -8,6 +8,16 @@ import torch
 import torch.nn as nn
 import torchvision.models.video as video_models
 
+from .checkpoints import extract_state_dict
+
+PROJECTED_FEATURE_DIM = 128
+
+_AVAILABLE_MODELS = {
+    "r3d_18": "R3D_18_Weights",
+    "r2plus1d_18": "R2Plus1D_18_Weights",
+    "mc3_18": "MC3_18_Weights",
+}
+
 
 def ensure_channels_first(x: torch.Tensor) -> torch.Tensor:
     """
@@ -34,7 +44,7 @@ def _create_backbone(model_name: str, pretrained: bool) -> nn.Module:
 
 def _strip_classifier(backbone: nn.Module) -> tuple[nn.Module, int]:
     """
-    Remove a camada final (Linear) do backbone e retorna (backbone, feature_dim).
+    Remove a camada final (Linear) do backbone e retorna (backbone, dim bruta).
 
     A remoção usa Sequential(*children[:-1]) para preservar as chaves dos
     checkpoints já treinados (backbone.0.*, backbone.1.*, ...).
@@ -52,12 +62,29 @@ def _strip_classifier(backbone: nn.Module) -> tuple[nn.Module, int]:
     return backbone, 512
 
 
+def _checkpoint_architecture(checkpoint) -> tuple[str, int]:
+    """Lê arquitetura/metadados de um checkpoint CNN3D já com a projeção 128."""
+    state = extract_state_dict(checkpoint)
+    if (
+        not isinstance(checkpoint, dict)
+        or checkpoint.get("video_feature_dim") != PROJECTED_FEATURE_DIM
+        or not isinstance(state, dict)
+        or "feature_proj.weight" not in state
+    ):
+        raise ValueError(
+            "Checkpoint CNN3D legado ou sem metadados: a arquitetura atual usa "
+            "uma projeção 512→128. Retreine o modelo com train_cnn3d.py."
+        )
+    model_name = checkpoint.get("model_name") or checkpoint.get("backbone") or "r2plus1d_18"
+    return model_name, int(checkpoint.get("num_classes", 2))
+
+
 class CNN3DRiskDetector(nn.Module):
     """
     Modelo CNN 3D para detecção de risco/violência.
 
     Input: (batch, T, C, H, W) ou (batch, C, T, H, W) — auto-detectado.
-    Output: Logits (batch, num_classes)
+    Output: Logits (batch, num_classes); clip token de 128 dims via get_features.
     """
 
     def __init__(
@@ -76,12 +103,17 @@ class CNN3DRiskDetector(nn.Module):
         self.num_frames = 16
 
         backbone = _create_backbone(model_name, pretrained)
-        self.backbone, self.feature_dim = _strip_classifier(backbone)
+        self.backbone, self.backbone_feature_dim = _strip_classifier(backbone)
+        self.feature_dim = PROJECTED_FEATURE_DIM
 
         if freeze_backbone:
             for param in self.backbone.parameters():
                 param.requires_grad = False
 
+        self.feature_proj = nn.Linear(self.backbone_feature_dim, self.feature_dim)
+        nn.init.xavier_uniform_(self.feature_proj.weight)
+        nn.init.constant_(self.feature_proj.bias, 0)
+        self.activation = nn.ReLU()
         self.dropout = nn.Dropout(dropout)
         self.classifier = nn.Linear(self.feature_dim, num_classes)
         nn.init.xavier_uniform_(self.classifier.weight)
@@ -89,13 +121,13 @@ class CNN3DRiskDetector(nn.Module):
 
     def get_features(self, x: torch.Tensor) -> torch.Tensor:
         """
-        Extrai o vetor clip-level (batch, feature_dim) antes de dropout e
-        classificador — útil como clip token (B, D_v) para o modelo multimodal.
+        Extrai o clip token (batch, 128) projetado do backbone, antes de dropout
+        e classificador — usado também pelo modelo multimodal.
         """
         features = self.backbone(ensure_channels_first(x))
         if features.dim() > 2:
             features = features.flatten(1)
-        return features
+        return self.activation(self.feature_proj(features))
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.classifier(self.dropout(self.get_features(x)))
@@ -112,18 +144,22 @@ def create_cnn3d_model(
     device: str = "cuda" if torch.cuda.is_available() else "cpu",
 ) -> CNN3DRiskDetector:
     """Cria o modelo CNN 3D (sem pesos Kinetics quando há checkpoint customizado)."""
+    checkpoint = None
+    if checkpoint_path is not None:
+        checkpoint = torch.load(checkpoint_path, map_location=device)
+        model_name, num_classes = _checkpoint_architecture(checkpoint)
+
     model = CNN3DRiskDetector(
         model_name=model_name,
         num_classes=num_classes,
-        pretrained=pretrained and checkpoint_path is None,
+        pretrained=pretrained and checkpoint is None,
         dropout=dropout,
         freeze_backbone=freeze_backbone,
     )
     model.num_frames = num_frames
 
-    if checkpoint_path is not None:
-        from .checkpoints import load_state
-        load_state(model, checkpoint_path, device=device)
+    if checkpoint is not None:
+        model.load_state_dict(extract_state_dict(checkpoint))
         print(f"✓ Checkpoint carregado de: {checkpoint_path}")
 
     return model.to(device)

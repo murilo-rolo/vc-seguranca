@@ -134,6 +134,8 @@ Modelos 3D para reconhecimento de ações em vídeo:
 - **R(2+1)D-18**: ResNet com convoluções factorizadas (2D+1D)
 - **MC3-18**: Mixed Convolution 3D
 
+A saída do backbone (512 dims) passa por `Linear(512→128) → ReLU → Dropout → Linear(128→2)`. O método `get_features()` devolve o token de **128 dims** usado como entrada de vídeo do multimodal; `softmax` para probabilidades continua sendo aplicado na avaliação.
+
 ### 2. EmotionNet (Reconhecimento de Emoções)
 
 Modelo baseado em **DeiT-Small** (Data-efficient Image Transformer) para classificação de emoções faciais:
@@ -179,9 +181,9 @@ Arquitetura multimodal que combina todas as modalidades:
 
 ```
 ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐
-│  Video Features │  │  Pose Features  │ │ Emotion Features│
-│  (CNN3D)        │  │  (YOLO26)     │  │  (EmotionNet)   │
-│  T × 512        │  │  T × 99         │  │  T × 128        │
+│  Video Features │  │  Pose Features  │  │ Emotion Features│
+│  (CNN3D)        │  │  (YOLO26)       │  │  (EmotionNet)   │
+│  T × 128        │  │  T × 99         │  │  T × 128        │
 │                 │  │                 │  │  (embeddings)   │
 └────────┬────────┘  └────────┬────────┘  └────────┬────────┘
          │                    │                    │
@@ -211,7 +213,7 @@ Arquitetura multimodal que combina todas as modalidades:
 - **Cross-Attention**: Vídeo (query) atende às memórias de pose + emoção via Multi-Head Attention (3 heads). A saída é agregada e classificada. Fusion `early`/`late` foram removidos — `fusion_method` agora aceita apenas `cross_attention`.
 
 **Modalidades:**
-- **Vídeo**: Features extraídas do CNN 3D R2Plus1D (512 dims) — usadas como *token* de consulta
+- **Vídeo**: Token de 128 dims projetado a partir das features do CNN 3D R2Plus1D — usado como *token* de consulta
 - **Pose**: 17 keypoints do YOLO26 (51 dims: x, y, confidence)
 - **Emoção**: embeddings de 128 dims da penúltima camada do EmotionNet (não mais probabilidades de 8 classes)
 
@@ -511,7 +513,7 @@ python train_cnn3d.py --epochs 30 --device cuda
 
 **Hiperparâmetros (`[cnn3d]`):** `batch_size`, `learning_rate`, `num_workers`, `model_name` (`r3d_18`, `r2plus1d_18` padrão, `mc3_18`), `freeze_backbone`, `num_frames`, `clip_size`, `dropout`.
 
-Os pesos são salvos em `models/cnn3d/weights/best_model.pth`.
+Os pesos são salvos em `models/cnn3d/weights/best_model.pth`, com os metadados `model_name`, `num_classes`, `video_feature_dim=128` e `backbone_feature_dim=512`. Checkpoints da arquitetura anterior (sem a projeção 128) são rejeitados na carga — retreine a CNN 3D antes de avaliar ou treinar o multimodal.
 
 #### 2.3. Treinamento Multimodal (Modelo Principal)
 
@@ -524,7 +526,7 @@ python train_multimodal.py --epochs 50 --device cuda
 
 **Hiperparâmetros (`[multimodal]`):** `batch_size`, `learning_rate`, `num_workers`, `num_frames`, `window_size`, `use_temporal_modeling` (LSTM para pose e emoção), `video_model_path` (checkpoint do backbone CNN 3D).
 
-A fusão é **cross-attention**. O checkpoint salva `fusion_method=cross_attention`, `emotion_feature_dim=128`, `video_backbone` e `video_feature_dim` (512), usados automaticamente na inferência e avaliação.
+A fusão é **cross-attention**. O checkpoint salva `fusion_method=cross_attention`, `emotion_feature_dim=128`, `video_backbone` e `video_feature_dim` (128), usados automaticamente na inferência e avaliação. Checkpoints multimodais antigos (token de 512) devem ser retreinados após a mudança da CNN 3D.
 
 O modelo é salvo em `models/multimodal/weights/best_model.pth`.
 
@@ -989,6 +991,7 @@ Se preferir executar manualmente:
     ```
 
 2. **Treinamento de Modelos Base**
+   > Após a mudança para o token de 128 dims, retreine primeiro a CNN 3D e depois o multimodal (que embute os pesos do backbone).
    ```bash
    # 1. Treinar CNN 3D (backbone de vídeo padrão do multimodal)
    python train_cnn3d.py

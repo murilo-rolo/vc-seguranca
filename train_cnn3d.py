@@ -62,7 +62,7 @@ def main():
     )
     print(f"✓ Modelo criado: {cfg['model_name']}")
     if cfg["freeze_backbone"]:
-        print("  Backbone congelado, apenas classifier será treinado")
+        print("  Backbone congelado, apenas feature_proj + classifier serão treinados")
     n_trainable = sum(p_.numel() for p_ in model.parameters() if p_.requires_grad)
     print(f"  Parâmetros treináveis: {n_trainable:,}")
 
@@ -78,16 +78,17 @@ def main():
     # Fine-tuning: learning rate menor no backbone
     lr = cfg["learning_rate"] * (0.1 if cfg["freeze_backbone"] else 0.5)
     criterion = nn.CrossEntropyLoss()
+    head_params = list(model.feature_proj.parameters()) + list(model.classifier.parameters())
     if cfg["freeze_backbone"]:
-        optimizer = optim.Adam(model.classifier.parameters(), lr=lr)
+        optimizer = optim.Adam(head_params, lr=lr)
     else:
         optimizer = optim.Adam([
             {'params': model.backbone.parameters(), 'lr': lr},
-            {'params': model.classifier.parameters(), 'lr': cfg["learning_rate"]},
+            {'params': head_params, 'lr': cfg["learning_rate"]},
         ])
     scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=10, gamma=0.1)
 
-    print(f"\nLearning rate: {lr} (backbone), {cfg['learning_rate']} (classifier)")
+    print(f"\nLearning rate: {lr} (backbone), {cfg['learning_rate']} (feature_proj + classifier)")
     print("Iniciando fine-tuning...")
 
     best_val_acc, _ = train_loop(
@@ -96,7 +97,12 @@ def main():
         device=torch.device(cfg["device"]), epochs=cfg["epochs"],
         output_dir=output_dir, experiments_dir=experiments_dir,
         model_hook=_clip_hook, config=cfg,
-        checkpoint_extra={"model_name": cfg["model_name"], "num_classes": 2},
+        checkpoint_extra={
+            "model_name": cfg["model_name"],
+            "num_classes": model.num_classes,
+            "video_feature_dim": model.feature_dim,
+            "backbone_feature_dim": model.backbone_feature_dim,
+        },
     )
 
     print("=" * 60)

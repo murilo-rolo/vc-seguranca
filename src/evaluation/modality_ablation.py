@@ -23,7 +23,7 @@ import torch
 import torch.nn as nn
 
 from src import paths as p
-from src.models.cnn3d_risk import create_cnn3d_model, ensure_channels_first
+from src.models.cnn3d_risk import PROJECTED_FEATURE_DIM, create_cnn3d_model, ensure_channels_first
 from src.models.multimodal_risk import create_multimodal_model
 
 from .model_loading import MultimodalEvalWrapper, PoseSubModel, _infer_pose_submodel_dims
@@ -213,16 +213,12 @@ def build_ablation_models(
     dims = _infer_fusion_branch_dims(state_dict)
 
     vckpt_path = video_model_path or str(p.CNN3D_WEIGHTS / "best_model.pth")
-    vckpt = torch.load(vckpt_path, map_location=device)
-    vname = vckpt.get("model_name") or vckpt.get("backbone") or "r2plus1d_18"
     # Fase F: com fine-tune, o CNN3D salvo no multimodal difere dos pesos
     # originais e é o pathway de vídeo real do modelo — tem precedência.
     finetuned_state = checkpoint.get("video_model_state_dict")
 
     def _make_video_backbone():
-        model = create_cnn3d_model(
-            model_name=vname, num_classes=2, checkpoint_path=vckpt_path, device=device,
-        )
+        model = create_cnn3d_model(checkpoint_path=vckpt_path, device=device)
         if finetuned_state is not None:
             model.load_state_dict(finetuned_state)
         model.eval()
@@ -267,7 +263,7 @@ def build_ablation_models(
     # Flags de robustez gravadas no treino: criam as chaves novas
     # (emotion_missing_token / video_aux_head) para o load estrito passar.
     multimodal = create_multimodal_model(
-        video_feature_dim=dims.get("video_feature_dim", 512),
+        video_feature_dim=dims.get("video_feature_dim", PROJECTED_FEATURE_DIM),
         pose_feature_dim=dims["pose_feature_dim"],
         emotion_feature_dim=128,
         num_frames=16,

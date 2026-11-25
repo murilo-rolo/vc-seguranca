@@ -56,6 +56,32 @@ def test_cnn3d_forward_accepts_both_layouts(frame_first):
     assert logits.shape == (2, 2)
 
 
+def test_cnn3d_hidden_projection():
+    model = CNN3DRiskDetector(model_name="r3d_18", pretrained=False).eval()
+    state = model.state_dict()
+    assert model.feature_dim == 128
+    assert state["feature_proj.weight"].shape == (128, 512)
+    assert state["classifier.weight"].shape == (2, 128)
+    with torch.no_grad():
+        features = model.get_features(torch.randn(2, 3, 4, 112, 112))
+    assert features.shape == (2, 128)
+    assert (features >= 0).all()
+
+
+def test_cnn3d_pretrained_uses_video_weights(monkeypatch):
+    import torchvision.models.video as video_models
+
+    captured = {}
+
+    def fake_r3d_18(*, weights=None, **kwargs):
+        captured["weights"] = weights
+        return torch.nn.Sequential(torch.nn.AdaptiveAvgPool3d(1))
+
+    monkeypatch.setattr(video_models, "r3d_18", fake_r3d_18)
+    CNN3DRiskDetector(model_name="r3d_18", pretrained=True)
+    assert captured["weights"] is not None
+
+
 def test_cnn3d_get_features_matches_forward_layout():
     model = CNN3DRiskDetector(model_name="r3d_18", pretrained=False).eval()
     x_tcw = torch.randn(1, 3, 4, 112, 112)
@@ -67,17 +93,63 @@ def test_cnn3d_get_features_matches_forward_layout():
     assert torch.allclose(f1, f2, atol=1e-5)
 
 
+def test_create_cnn3d_from_checkpoint_infers_num_classes(tmp_path):
+    model = CNN3DRiskDetector(model_name="r3d_18", num_classes=3, pretrained=False)
+    ckpt = tmp_path / "cnn3d.pth"
+    torch.save({
+        "model_state_dict": model.state_dict(),
+        "model_name": "r3d_18",
+        "num_classes": 3,
+        "video_feature_dim": 128,
+    }, ckpt)
+    loaded = create_cnn3d_model(
+        checkpoint_path=str(ckpt), num_classes=2, device="cpu",
+    )
+    assert loaded.num_classes == 3
+    x = torch.randn(1, 3, 4, 112, 112)
+    assert loaded(x).shape == (1, 3)
+    assert loaded.get_features(x).shape == (1, 128)
+
+
+def test_create_cnn3d_rejeita_checkpoint_legado(tmp_path):
+    model = CNN3DRiskDetector(model_name="r3d_18", pretrained=False)
+    state = model.state_dict()
+    del state["feature_proj.weight"]
+    del state["feature_proj.bias"]
+    state["classifier.weight"] = torch.randn(2, 512)
+    ckpt = tmp_path / "legacy.pth"
+    torch.save({"model_state_dict": state, "model_name": "r3d_18"}, ckpt)
+    with pytest.raises(ValueError, match="Retreine"):
+        create_cnn3d_model(checkpoint_path=str(ckpt), device="cpu")
+
+
+def test_load_model_rejeita_multimodal_legado(tmp_path):
+    from src.evaluation.model_loading import load_model
+
+    ckpt = tmp_path / "multimodal_legacy.pth"
+    torch.save({
+        "video_feature_dim": 512,
+        "model_state_dict": {"video_proj.weight": torch.randn(256, 512)},
+    }, ckpt)
+    with pytest.raises(ValueError, match="Retreine"):
+        load_model("multimodal", str(ckpt), "cpu")
+
+
 def test_create_cnn3d_from_real_checkpoint():
     ckpt = p.CNN3D_WEIGHTS / "best_model.pth"
     if not ckpt.exists():
         pytest.skip("checkpoint cnn3d não disponível")
+    if torch.load(ckpt, map_location="cpu").get("video_feature_dim") != 128:
+        pytest.skip("checkpoint cnn3d legado (512 dims); retreine o modelo")
     model = create_cnn3d_model(
         model_name="r2plus1d_18", num_classes=2,
         checkpoint_path=str(ckpt), device="cpu",
     )
     model.eval()
-    logits = model(torch.randn(1, 3, 4, 112, 112))
+    x = torch.randn(1, 3, 4, 112, 112)
+    logits = model(x)
     assert logits.shape == (1, 2)
+    assert model.get_features(x).shape == (1, 128)
     assert torch.isfinite(logits).all()
 
 
@@ -88,7 +160,7 @@ def test_create_cnn3d_from_real_checkpoint():
 
 def _multimodal_inputs():
     return (
-        torch.randn(2, 512),          # video: clip token
+        torch.randn(2, 128),          # video: clip token
         torch.randn(2, 8, 51),        # pose
         torch.randn(2, 8, 128),       # emotion
     )
@@ -103,7 +175,7 @@ def test_multimodal_forward():
 
 def test_multimodal_forward_legacy_video_sequence():
     model = MultimodalRiskDetector()
-    video = torch.randn(2, 4, 512)    # legado (B, T, D_v) -> mean-pooled
+    video = torch.randn(2, 4, 128)    # legado (B, T, D_v) -> mean-pooled
     pose = torch.randn(2, 4, 51)
     emotion = torch.randn(2, 4, 128)
     assert model(video, pose, emotion).shape == (2, 2)

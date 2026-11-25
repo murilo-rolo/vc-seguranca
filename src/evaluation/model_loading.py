@@ -19,7 +19,7 @@ from sklearn.metrics import (
 )
 
 from src import paths as p
-from src.models.cnn3d_risk import create_cnn3d_model
+from src.models.cnn3d_risk import PROJECTED_FEATURE_DIM, create_cnn3d_model
 from src.models.emotion_cnn import create_emotion_model
 from src.models.multimodal_risk import create_multimodal_model
 
@@ -138,14 +138,7 @@ def _infer_pose_submodel_dims(state_dict) -> Dict[str, Any]:
 def _create_video_backbone(device: str, video_model_path: Optional[str] = None):
     """Backbone CNN3D usado como extrator de clip token do multimodal."""
     vckpt_path = video_model_path or str(p.CNN3D_WEIGHTS / "best_model.pth")
-    vckpt = torch.load(vckpt_path, map_location=device)
-    vmodel_name = vckpt.get("model_name") or vckpt.get("backbone") or "r2plus1d_18"
-    video_model = create_cnn3d_model(
-        model_name=vmodel_name,
-        num_classes=2,
-        checkpoint_path=vckpt_path,
-        device=device,
-    )
+    video_model = create_cnn3d_model(checkpoint_path=vckpt_path, device=device)
     video_model.eval()
     return video_model
 
@@ -169,9 +162,19 @@ def load_model(
                 f"Backbone de vídeo '{video_backbone_ckpt}' não é mais suportado; "
                 "o projeto usa apenas 'cnn3d'."
             )
-        video_feature_dim = checkpoint.get("video_feature_dim") or 512
-        # Dim da pose inferida do checkpoint (nº de juntas varia por dataset).
         state = checkpoint.get("model_state_dict", checkpoint)
+        video_proj_weight = state.get("video_proj.weight")
+        if (
+            checkpoint.get("video_feature_dim") != PROJECTED_FEATURE_DIM
+            or video_proj_weight is None
+            or video_proj_weight.shape[1] != PROJECTED_FEATURE_DIM
+        ):
+            raise ValueError(
+                "Checkpoint multimodal legado: o token de vídeo agora tem 128 dims. "
+                "Retreine a CNN3D e o modelo multimodal."
+            )
+        video_feature_dim = PROJECTED_FEATURE_DIM
+        # Dim da pose inferida do checkpoint (nº de juntas varia por dataset).
         pose_feature_dim = _infer_pose_submodel_dims(state)["pose_feature_dim"]
         # Flags de robustez (modal dropout/aux head) gravadas no treino;
         # ausentes em checkpoints antigos -> defaults 0 (sem chaves novas).
@@ -203,15 +206,8 @@ def load_model(
         model = MultimodalEvalWrapper(model, video_model)
 
     elif model_type in ("cnn3d", "video"):
-        # Backbone selecionado pela metadata do checkpoint (model_name/backbone),
-        # com fallback para o default r2plus1d_18 (pesos Kinetics-400).
-        model_name = checkpoint.get("model_name") or checkpoint.get("backbone") or "r2plus1d_18"
-        model = create_cnn3d_model(
-            model_name=model_name,
-            num_classes=2,
-            checkpoint_path=model_path,
-            device=device,
-        )
+        # Arquitetura e número de classes vêm da metadata do checkpoint.
+        model = create_cnn3d_model(checkpoint_path=model_path, device=device)
 
     elif model_type == "pose":
         # Sub-modelo de pose: branch de pose do multimodal, avaliado standalone.

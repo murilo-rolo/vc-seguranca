@@ -51,7 +51,7 @@ class MultimodalRiskDetector(nn.Module):
 
     def __init__(
         self,
-        video_feature_dim: int = 512,
+        video_feature_dim: int = 128,
         pose_feature_dim: int = 51,
         emotion_feature_dim: int = 128,
         num_frames: int = 16,
@@ -229,7 +229,7 @@ class MultimodalRiskDetector(nn.Module):
 
 
 def create_multimodal_model(
-    video_feature_dim: int = 512,
+    video_feature_dim: int = 128,
     pose_feature_dim: int = 51,
     emotion_feature_dim: int = 128,
     num_frames: int = 16,
