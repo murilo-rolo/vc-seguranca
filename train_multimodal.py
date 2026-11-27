@@ -25,11 +25,7 @@ import torch.nn as nn
 import torch.optim as optim
 
 from src import paths as p
-from src.datasets.feature_stats import (
-    compute_feature_stats,
-    load_feature_stats,
-    save_feature_stats,
-)
+from src.datasets.feature_stats import compute_feature_stats, save_feature_stats
 from src.datasets.multimodal_dataset import get_multimodal_dataloaders
 from src.models.cnn3d_risk import create_cnn3d_model, ensure_channels_first
 from src.models.multimodal_risk import create_multimodal_model
@@ -95,6 +91,52 @@ def _infer_pose_feature_dim(dataset) -> int:
             return int(np.load(path, mmap_mode="r").shape[1]) * 3
     # Sem pose.npy o dataset usa zeros (DEFAULT_POSE_JOINTS, 3).
     return DEFAULT_POSE_JOINTS * 3
+
+
+def _compute_video_feature_stats(loader, video_model, device: str, eps: float = 1e-6) -> dict:
+    total = None
+    sumsq = None
+    count = 0
+    with torch.no_grad():
+        for video, _, _, _ in loader:
+            features = video_model.get_features(
+                ensure_channels_first(video.to(device))
+            ).detach().double()
+            if total is None:
+                total = torch.zeros(features.shape[-1], dtype=torch.float64)
+                sumsq = torch.zeros_like(total)
+            total += features.sum(dim=0).cpu()
+            sumsq += (features ** 2).sum(dim=0).cpu()
+            count += features.shape[0]
+    if count == 0:
+        raise ValueError("Nenhum batch de vídeo para calcular estatísticas do token")
+    mean = total / count
+    std = torch.sqrt(torch.clamp(sumsq / count - mean ** 2, min=0.0)) + eps
+    return {"mean": mean.tolist(), "std": std.tolist(), "count": int(count)}
+
+
+def _resolve_feature_stats(cfg, train_loader, video_model) -> dict:
+    if not cfg.get("normalize_features", False):
+        return None
+    dataset = train_loader.dataset
+    stats = compute_feature_stats(dataset)
+    if "emotion" not in stats:
+        raise ValueError("normalize_features=True exige emotion.npy no split de treino")
+    if "pose" not in stats:
+        raise ValueError(
+            "normalize_features=True exige pose.npy no split de treino; "
+            "execute python -m src.preprocessing.pose e reconstrua o dataset pareado"
+        )
+    pose_dim = _infer_pose_feature_dim(dataset)
+    if len(stats["pose"]["mean"]) != pose_dim:
+        raise ValueError(
+            f"Stats de pose têm {len(stats['pose']['mean'])} dims, esperado {pose_dim}"
+        )
+    stats["video"] = _compute_video_feature_stats(
+        train_loader, video_model, cfg["device"]
+    )
+    save_feature_stats(stats, p.MULTIMODAL_FEATURE_STATS)
+    return stats
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -163,7 +205,24 @@ def main():
         )
         pose_feature_dim = _infer_pose_feature_dim(train_loader.dataset)
         print(f"✓ Pose feature dim inferida: {pose_feature_dim}")
+        feature_stats = _resolve_feature_stats(cfg, train_loader, video_model)
+        if feature_stats is not None:
+            for loader in (train_loader, val_loader):
+                loader.dataset.feature_stats = feature_stats
+            video_stats = feature_stats["video"]
+            video_model.enable_feature_normalization(
+                video_stats["mean"], video_stats["std"]
+            )
+            print(
+                f"✓ Feature stats aplicadas: {sorted(feature_stats)} "
+                f"(video count={video_stats['count']})"
+            )
     else:
+        if cfg.get("normalize_features", False):
+            raise ValueError(
+                "normalize_features=True exige dataset/paired; gere com "
+                "python -m src.preprocessing.build_paired_dataset"
+            )
         print("⚠️  dataset/paired não encontrado — usando CSV legado "
               "(gerar com: python -m src.preprocessing.build_paired_dataset)")
         train_loader, val_loader, _ = get_multimodal_dataloaders(
@@ -223,6 +282,8 @@ def main():
             "emotion_swap_prob": emotion_swap_prob,
             "emotion_dropout_prob": emotion_dropout_prob,
             "pose_dropout_prob": pose_dropout_prob,
+            "normalize_features": feature_stats is not None,
+            "feature_stats": feature_stats,
             "video_model_state_dict": video_model.state_dict(),
         },
     )

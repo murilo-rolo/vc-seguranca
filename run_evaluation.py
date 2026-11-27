@@ -38,7 +38,11 @@ from src.evaluation.charts import generate_report
 from src.evaluation.dataloaders import get_full_model_test_loader
 from src.evaluation.limitations_analysis import LimitationsAnalyzer
 from src.evaluation.metrics import MetricsCalculator
-from src.evaluation.model_loading import build_roc_pr, load_model
+from src.evaluation.model_loading import (
+    build_roc_pr,
+    load_feature_stats_for_checkpoint,
+    load_model,
+)
 from src.evaluation.per_model import run_per_model_evaluation
 from src.evaluation.performance_eval import PerformanceEvaluator
 from src.evaluation.robustness_eval import DEFAULT_DISTORTION_CONFIGS, RobustnessEvaluator
@@ -117,8 +121,14 @@ def _run_full_model_experiments(args, run_metrics, run_robustness, run_performan
                        video_model_path=args.video_model_path)
     print("✓ Model loaded")
 
+    feature_stats = None
+    if args.model == "multimodal":
+        feature_stats = load_feature_stats_for_checkpoint(args.model_path)
+
     print("Loading dataset...")
-    test_loader = get_full_model_test_loader(args.model, args.batch_size)
+    test_loader = get_full_model_test_loader(
+        args.model, args.batch_size, feature_stats=feature_stats
+    )
     print(f"✓ Dataset loaded ({len(test_loader)} batches)")
 
     results = {}

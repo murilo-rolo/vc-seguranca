@@ -119,6 +119,23 @@ class CNN3DRiskDetector(nn.Module):
         nn.init.xavier_uniform_(self.classifier.weight)
         nn.init.constant_(self.classifier.bias, 0)
 
+    def enable_feature_normalization(self, mean, std) -> None:
+        device = next(self.parameters()).device
+        mean = torch.as_tensor(mean, dtype=torch.float32, device=device).reshape(-1)
+        std = torch.as_tensor(std, dtype=torch.float32, device=device).reshape(-1)
+        if mean.numel() != self.feature_dim or std.numel() != self.feature_dim:
+            raise ValueError(
+                f"Stats do token devem ter {self.feature_dim} dims; "
+                f"recebido mean={mean.numel()}, std={std.numel()}"
+            )
+        std = std.clamp_min(1e-6)
+        if "feature_mean" in self._buffers:
+            self.feature_mean.copy_(mean)
+            self.feature_std.copy_(std)
+        else:
+            self.register_buffer("feature_mean", mean)
+            self.register_buffer("feature_std", std)
+
     def get_features(self, x: torch.Tensor) -> torch.Tensor:
         """
         Extrai o clip token (batch, 128) projetado do backbone, antes de dropout
@@ -127,7 +144,10 @@ class CNN3DRiskDetector(nn.Module):
         features = self.backbone(ensure_channels_first(x))
         if features.dim() > 2:
             features = features.flatten(1)
-        return self.activation(self.feature_proj(features))
+        features = self.activation(self.feature_proj(features))
+        if "feature_mean" in self._buffers:
+            features = (features - self.feature_mean) / self.feature_std
+        return features
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.classifier(self.dropout(self.get_features(x)))

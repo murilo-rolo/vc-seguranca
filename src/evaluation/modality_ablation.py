@@ -26,7 +26,12 @@ from src import paths as p
 from src.models.cnn3d_risk import PROJECTED_FEATURE_DIM, create_cnn3d_model, ensure_channels_first
 from src.models.multimodal_risk import create_multimodal_model
 
-from .model_loading import MultimodalEvalWrapper, PoseSubModel, _infer_pose_submodel_dims
+from .model_loading import (
+    MultimodalEvalWrapper,
+    PoseSubModel,
+    _infer_pose_submodel_dims,
+    _video_norm_stats_from_checkpoint,
+)
 
 
 class UnimodalWrapper(nn.Module):
@@ -216,9 +221,14 @@ def build_ablation_models(
     # Fase F: com fine-tune, o CNN3D salvo no multimodal difere dos pesos
     # originais e é o pathway de vídeo real do modelo — tem precedência.
     finetuned_state = checkpoint.get("video_model_state_dict")
+    video_norm_stats = _video_norm_stats_from_checkpoint(checkpoint)
 
     def _make_video_backbone():
         model = create_cnn3d_model(checkpoint_path=vckpt_path, device=device)
+        if video_norm_stats is not None:
+            model.enable_feature_normalization(
+                video_norm_stats["mean"], video_norm_stats["std"]
+            )
         if finetuned_state is not None:
             model.load_state_dict(finetuned_state)
         model.eval()

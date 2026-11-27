@@ -135,12 +135,34 @@ def _infer_pose_submodel_dims(state_dict) -> Dict[str, Any]:
     return dims
 
 
-def _create_video_backbone(device: str, video_model_path: Optional[str] = None):
+def _create_video_backbone(
+    device: str,
+    video_model_path: Optional[str] = None,
+    feature_stats: Optional[Dict[str, Any]] = None,
+):
     """Backbone CNN3D usado como extrator de clip token do multimodal."""
     vckpt_path = video_model_path or str(p.CNN3D_WEIGHTS / "best_model.pth")
     video_model = create_cnn3d_model(checkpoint_path=vckpt_path, device=device)
+    if feature_stats is not None:
+        video_model.enable_feature_normalization(
+            feature_stats["mean"], feature_stats["std"]
+        )
     video_model.eval()
     return video_model
+
+
+def _video_norm_stats_from_checkpoint(checkpoint: Dict[str, Any]) -> Optional[Dict]:
+    if not checkpoint.get("normalize_features", False):
+        return None
+    state = checkpoint.get("video_model_state_dict") or {}
+    if "feature_mean" in state and "feature_std" in state:
+        return {"mean": state["feature_mean"], "std": state["feature_std"]}
+    if "video" in (checkpoint.get("feature_stats") or {}):
+        raise ValueError(
+            "Checkpoint normalizado sem feature_mean/feature_std no video_model_state_dict; "
+            "retreine o modelo multimodal."
+        )
+    return None
 
 
 def load_model(
@@ -197,7 +219,10 @@ def load_model(
         else:
             model.load_state_dict(checkpoint)
 
-        video_model = _create_video_backbone(device, video_model_path)
+        video_model = _create_video_backbone(
+            device, video_model_path,
+            feature_stats=_video_norm_stats_from_checkpoint(checkpoint),
+        )
         # Fase F: com fine-tune do backbone, o CNN3D salvo no checkpoint
         # multimodal difere dos pesos originais — tem precedência.
         if "video_model_state_dict" in checkpoint:
@@ -265,21 +290,22 @@ def load_feature_stats_for_checkpoint(model_path: str) -> Optional[Dict[str, Any
     antigos (sem a flag) devolvem None — avaliaram features brutas sempre.
     """
     try:
-        checkpoint = torch.load(model_path, map_location="cpu")
+        checkpoint = torch.load(model_path, map_location="cpu", weights_only=False)
     except Exception as e:  # noqa: BLE001 - diagnóstico, não bloqueia a avaliação
         print(f"⚠️  Não foi possível ler metadata de {model_path}: {e}")
         return None
     if not checkpoint.get("normalize_features", False):
         return None
-    from src.datasets.feature_stats import load_feature_stats
-    stats = load_feature_stats(p.MULTIMODAL_FEATURE_STATS)
-    if stats is None:
-        print(
-            f"⚠️  Checkpoint normalizado, mas {p.MULTIMODAL_FEATURE_STATS} ausente. "
-            "Avaliação será feita SEM normalização (reentrener para regenerar)."
+    stats = checkpoint.get("feature_stats")
+    if not stats:
+        from src.datasets.feature_stats import load_feature_stats
+        stats = load_feature_stats(p.MULTIMODAL_FEATURE_STATS)
+    if not stats:
+        raise ValueError(
+            "Checkpoint normalizado sem feature_stats; retreine o modelo multimodal "
+            "para regenerar as estatísticas."
         )
-    else:
-        print(f"✓ Feature stats do train aplicadas na avaliação: {sorted(stats)}")
+    print(f"✓ Feature stats do train aplicadas na avaliação: {sorted(stats)}")
     return stats
 
 

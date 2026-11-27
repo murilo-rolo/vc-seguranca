@@ -5,7 +5,7 @@ Um ponto único para todos os loaders usados por run_evaluation e
 run_cross_label_evaluation (sub-modelos, cnn3d, multimodal/paired).
 """
 
-from typing import Tuple
+from typing import Optional, Tuple
 
 from torch.utils.data import DataLoader
 
@@ -71,7 +71,9 @@ def get_per_model_test_loader(
     raise ValueError(f"Sub-modelo não suportado: {model_type}")
 
 
-def get_full_model_test_loader(model_type: str, batch_size: int) -> DataLoader:
+def get_full_model_test_loader(
+    model_type: str, batch_size: int, feature_stats: Optional[dict] = None
+) -> DataLoader:
     """Retorna o dataloader de teste dos modelos completos (multimodal/cnn3d)."""
     if model_type == "multimodal":
         from src.datasets.multimodal_dataset import get_multimodal_dataloaders
@@ -88,8 +90,14 @@ def get_full_model_test_loader(model_type: str, batch_size: int) -> DataLoader:
                 window_size=16,
                 video_mode="frames",
                 pose_mode="keypoints",
+                feature_stats=feature_stats,
             )
         else:
+            if feature_stats is not None:
+                raise ValueError(
+                    "Checkpoint normalizado exige dataset/paired; gere com "
+                    "python -m src.preprocessing.build_paired_dataset"
+                )
             print("⚠️  dataset/paired não encontrado — usando CSV legado "
                   "(gerar com: python -m src.preprocessing.build_paired_dataset)")
             _, _, test_loader = get_multimodal_dataloaders(
