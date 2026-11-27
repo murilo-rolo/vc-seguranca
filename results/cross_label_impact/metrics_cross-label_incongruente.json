@@ -1,40 +1,40 @@
 {
-  "accuracy": 0.175,
+  "accuracy": 0.71,
   "precision": {
-    "Non-Violent": 0.24,
-    "Violent": 0.06666666666666667,
-    "macro": 0.15333333333333332,
-    "weighted": 0.15333333333333335
+    "Non-Violent": 0.7837837837837838,
+    "Violent": 0.6666666666666666,
+    "macro": 0.7252252252252251,
+    "weighted": 0.725225225225225
   },
   "recall": {
-    "Non-Violent": 0.3,
-    "Violent": 0.05,
-    "macro": 0.175,
-    "weighted": 0.175
+    "Non-Violent": 0.58,
+    "Violent": 0.84,
+    "macro": 0.71,
+    "weighted": 0.71
   },
   "f1_score": {
-    "Non-Violent": 0.26666666666666666,
-    "Violent": 0.05714285714285714,
-    "macro": 0.1619047619047619,
-    "weighted": 0.16190476190476188
+    "Non-Violent": 0.6666666666666666,
+    "Violent": 0.7433628318584071,
+    "macro": 0.7050147492625369,
+    "weighted": 0.7050147492625368
   },
   "confusion_matrix_array": [
     [
-      30,
-      70
+      58,
+      42
     ],
     [
-      95,
-      5
+      16,
+      84
     ]
   ],
-  "specificity": 0.3,
+  "specificity": 0.58,
   "confusion_matrix": {
-    "true_negative": 30,
-    "false_positive": 70,
-    "false_negative": 95,
-    "true_positive": 5
+    "true_negative": 58,
+    "false_positive": 42,
+    "false_negative": 16,
+    "true_positive": 84
   },
-  "auc_roc": 0.09805,
-  "auc_pr": 0.32302681978277503
+  "auc_roc": 0.7631,
+  "auc_pr": 0.7172089771702638
 }

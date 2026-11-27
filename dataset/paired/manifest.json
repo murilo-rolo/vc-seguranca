@@ -1,12 +1,12 @@
 {
   "version": 1,
-  "generated_at": "2026-11-18T13:28:14.897422+00:00",
+  "generated_at": "2026-11-27T19:27:35.535648+00:00",
   "config": {
     "split": "original_partition",
     "val_test_ratio": 0.5,
     "seed": 42,
     "reuse_faces": false,
-    "cross_label_train_ratio": 0.0,
+    "cross_label_train_ratio": 0.25,
     "val_cells": [
       "violent_violent_face",
       "violent_non_violent_face",
@@ -68,7 +68,9 @@
   "counts": {
     "train": {
       "violent_violent_face": 800,
-      "non_violent_non_violent_face": 800
+      "non_violent_non_violent_face": 800,
+      "violent_non_violent_face": 200,
+      "non_violent_violent_face": 200
     },
     "val": {
       "violent_violent_face": 100,
@@ -84,9 +86,9 @@
     }
   },
   "files": {
-    "frames": 2400,
-    "pose": 2400,
-    "emotion": 2400
+    "frames": 2800,
+    "pose": 2800,
+    "emotion": 2800
   },
-  "n_pairs": 2400
+  "n_pairs": 2800
 }
